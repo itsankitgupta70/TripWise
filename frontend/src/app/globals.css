@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+:root {
+  /* Core Brand Palette — Approved Phase 02 Design System */
+  --ivory-canvas: #f5f2eb;
+  --ivory-elevated: #fbf9f5;
+  --ivory-muted: #ece7dc;
+
+  --forest-primary: #203c34;
+  --forest-hover: #182e28;
+  --forest-soft: #e3ebe7;
+
+  --terracotta: #d98c58;
+  --terracotta-hover: #c97b47;
+  --terracotta-deep: #b86a36;
+  --terracotta-ink: #8f4b1e;
+  --terracotta-soft: #f7eadf;
+
+  --charcoal-ink: #252a28;
+  --sage-muted: #7a8f86;
+  --sage-border: #c9d3ce;
+
+  --warm-gray-900: #3a3d3b;
+  --warm-gray-700: #5b5f5c;
+  --warm-gray-400: #9e998e;
+  --warm-gray-200: #ded8cb;
+
+  /* Semantic Roles */
+  --destructive: #8c2d28;
+  --destructive-soft: #f7e4e2;
+  --success: #1f4a3b;
+  --success-soft: #e3ebe7;
+
+  /* shadcn/ui Mapped Variables (Warm Ivory Light-Only Editorial Theme) */
+  --background: var(--ivory-canvas);
+  --foreground: var(--charcoal-ink);
+  --card: var(--ivory-elevated);
+  --card-foreground: var(--charcoal-ink);
+  --popover: var(--ivory-elevated);
+  --popover-foreground: var(--charcoal-ink);
+  --primary: var(--forest-primary);
+  --primary-foreground: var(--ivory-canvas);
+  --secondary: var(--ivory-muted);
+  --secondary-foreground: var(--charcoal-ink);
+  --muted: var(--ivory-muted);
+  --muted-foreground: var(--warm-gray-700);
+  --accent: var(--forest-soft);
+  --accent-foreground: var(--forest-primary);
+  --border: var(--warm-gray-200);
+  --input: var(--warm-gray-200);
+  --ring: var(--forest-primary);
+  /* Fonts self-hosted via @fontsource/* (100% offline-safe builds) */
+  --font-dm-serif-display: "DM Serif Display", Georgia, serif;
+  --font-manrope: "Manrope", system-ui, sans-serif;
+  --font-inter: "Inter", system-ui, sans-serif;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+
+  /* Brand Direct Utilities */
+  --color-ivory: var(--ivory-canvas);
+  --color-ivory-elevated: var(--ivory-elevated);
+  --color-ivory-muted: var(--ivory-muted);
+  --color-forest: var(--forest-primary);
+  --color-forest-hover: var(--forest-hover);
+  --color-forest-soft: var(--forest-soft);
+  --color-terracotta: var(--terracotta);
+  --color-terracotta-deep: var(--terracotta-deep);
+  --color-terracotta-ink: var(--terracotta-ink);
+  --color-terracotta-soft: var(--terracotta-soft);
+  --color-charcoal: var(--charcoal-ink);
+  --color-sage: var(--sage-muted);
+  --color-sage-border: var(--sage-border);
+  --color-warm-gray-200: var(--warm-gray-200);
+  --color-warm-gray-400: var(--warm-gray-400);
+  --color-warm-gray-700: var(--warm-gray-700);
+  --color-warm-gray-900: var(--warm-gray-900);
+
+  /* Fonts self-hosted via @fontsource/* */
+  --font-display: "DM Serif Display", Georgia, serif;
+  --font-heading: "Manrope", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, sans-serif;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--ivory-canvas);
+  }
+
+  body {
+    background-color: var(--ivory-canvas);
+    color: var(--charcoal-ink);
+    font-family: var(--font-inter), system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: var(--forest-soft);
+    color: var(--forest-primary);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Warm subtle shadows aligned with Phase 02 Design System */
+.shadow-editorial-xs {
+  box-shadow: 0 1px 2px rgba(37, 42, 40, 0.04);
+}
+.shadow-editorial-sm {
+  box-shadow: 0 4px 16px -4px rgba(37, 42, 40, 0.07);
+}
+.shadow-editorial-lg {
+  box-shadow: 0 20px 48px -12px rgba(32, 60, 52, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
