@@ -34,13 +34,18 @@ Copy-Item .env.example .env
 ```
 Edit `backend/.env` and set `DATABASE_URL` and `POSTGRES_PASSWORD` to match your local PostgreSQL user/password. Never commit `.env`.
 
-### 5. Run Alembic migrations
+### 5. Run Alembic migrations (Staged)
 From `backend/`:
 ```powershell
-alembic upgrade head
-# Optional rollback + re-apply verification:
+# Stage 1 — all 13 relational tables (works without pgvector):
+alembic upgrade 0001_core_schema
+
+# Optional rollback + re-apply verification on a fresh DB:
 alembic downgrade base
-alembic upgrade head
+alembic upgrade 0001_core_schema
+
+# Stage 2 — run ONLY after pgvector is installed on PostgreSQL:
+# alembic upgrade 0002_enable_pgvector
 ```
 
 ### 6. Start FastAPI server

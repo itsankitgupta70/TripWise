@@ -137,8 +137,10 @@ Copy-Item .env.example .env
 # CREATE DATABASE tripwise OWNER tripwise;
 # \c tripwise
 # CREATE EXTENSION IF NOT EXISTS vector;
-# Run migrations:
-alembic upgrade head
+# Stage 1 migration (all 13 relational tables, safe without pgvector):
+alembic upgrade 0001_core_schema
+# Stage 2 migration (apply ONLY after pgvector is installed on PostgreSQL):
+# alembic upgrade 0002_enable_pgvector
 # Start FastAPI:
 uvicorn app.main:app --reload --port 8000
 # Quality checks:

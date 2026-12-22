@@ -43,7 +43,7 @@ export function DestinationShowcase() {
           {/* Left tall feature: Jaipur */}
           <SectionReveal className="lg:col-span-6">
             <Link
-              href={`/plan?destination=${featured.slug}`}
+              href={`/trips/new?destination=${featured.slug}`}
               className="group relative flex min-h-[460px] h-full w-full flex-col justify-end overflow-hidden rounded-xl border border-warm-gray-200 bg-forest focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-forest lg:min-h-[580px]"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -90,7 +90,7 @@ export function DestinationShowcase() {
             {secondary.map((dest, idx) => (
               <SectionReveal key={dest.slug} delay={(idx + 1) * 0.08}>
                 <Link
-                  href={`/plan?destination=${dest.slug}`}
+                  href={`/trips/new?destination=${dest.slug}`}
                   className="group relative flex min-h-[278px] h-full w-full flex-col justify-end overflow-hidden rounded-xl border border-warm-gray-200 bg-forest focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-forest"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}

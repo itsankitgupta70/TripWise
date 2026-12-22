@@ -64,7 +64,9 @@
 - [x] `backend/app/core/{config,logging,exceptions}.py` (Pydantic Settings, locked defaults: `INR`, `5%`, `groq→gemini→openrouter→nvidia_nim`, `ollama/nomic-embed-text/768`)
 - [x] `backend/app/db/{base,session,init_db}.py` (synchronous SQLAlchemy 2.0 + `psycopg[binary]`)
 - [x] `backend/app/models/{user,trip,operations,__init__}.py` (all 13 normalized tables, `Numeric(12,2)`, `Vector(768)`, HNSW index, `uq_agent_records_run_seq`)
-- [x] `backend/alembic/versions/0001_initial_schema.py` (offline upgrade & downgrade SQL verified)
+- [x] Staged Alembic migrations: `0001_core_schema.py` (all 13 relational tables, no `pgvector`) + `0002_enable_pgvector.py` (`vector` extension, `vector(768)`, HNSW index — **not applied yet**)
+- [x] `GET /api/v1/health/ready` now distinguishes PostgreSQL readiness (`200 ready` / `database: ok`) from optional `pgvector` capability (`pgvector: "ok" | "unavailable"`)
+- [x] `backend/.env` created from template for native PostgreSQL (`localhost:5432`, `tripwise`) — awaiting user's local password before live `0001_core_schema` upgrade/downgrade test
 - [x] `backend/app/api/v1/endpoints/health.py` (`GET /api/v1/health` & `GET /api/v1/health/ready`) + `backend/app/main.py`
 - [x] `backend/tests/test_foundation.py` (`11 passed`) + `backend/README.md` + `backend/.env.example` + `backend/Dockerfile`
 

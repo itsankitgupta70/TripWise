@@ -40,7 +40,7 @@ export function HeroSection() {
 
           <div className="mt-9 flex flex-wrap items-center gap-3.5">
             <Button variant="accent" size="lg" asChild>
-              <Link href="/plan">
+              <Link href="/trips/new">
                 Plan a Trip
                 <ArrowRight className="h-4 w-4" />
               </Link>

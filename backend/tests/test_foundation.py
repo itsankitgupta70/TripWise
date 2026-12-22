@@ -27,7 +27,13 @@ def test_settings_approved_defaults() -> None:
     assert s.embedding_provider == "ollama"
     assert s.embedding_model == "nomic-embed-text"
     assert s.embedding_dim == 768
-    assert s.provider_priority_list == ["groq", "gemini", "openrouter", "nvidia_nim"]
+    assert s.provider_priority_list == [
+        "groq",
+        "gemini",
+        "openrouter",
+        "nvidia_nim",
+        "huggingface",
+    ]
 
 
 def test_settings_rejects_mismatched_embedding_dim() -> None:
@@ -49,7 +55,13 @@ def test_health_endpoint(client: TestClient) -> None:
     assert body["default_contingency_percent"] == 5
     assert body["embedding_model"] == "nomic-embed-text"
     assert body["embedding_dim"] == 768
-    assert body["llm_provider_order"] == ["groq", "gemini", "openrouter", "nvidia_nim"]
+    assert body["llm_provider_order"] == [
+        "groq",
+        "gemini",
+        "openrouter",
+        "nvidia_nim",
+        "huggingface",
+    ]
     # Ensure no secrets leak
     assert "api_key" not in str(body).lower()
     assert "password" not in str(body).lower()
@@ -82,15 +94,15 @@ def test_readiness_returns_200_when_db_and_vector_ok(client: TestClient, monkeyp
     assert res.json() == {"status": "ready", "database": "ok", "pgvector": "ok"}
 
 
-def test_readiness_returns_503_when_pgvector_missing(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_readiness_returns_200_when_pgvector_unavailable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.api.v1.endpoints import health as health_mod
 
     monkeypatch.setattr(
         health_mod, "check_database_ready", lambda _e: {"database": True, "pgvector": False}
     )
     res = client.get("/api/v1/health/ready")
-    assert res.status_code == 503
-    assert res.json() == {"status": "not_ready", "database": "ok", "pgvector": "missing"}
+    assert res.status_code == 200
+    assert res.json() == {"status": "ready", "database": "ok", "pgvector": "unavailable"}
 
 
 def test_get_db_dependency_closes_session() -> None:

@@ -1,4 +1,4 @@
-"""Basic health and PostgreSQL/pgvector readiness endpoints."""
+"""Basic health and PostgreSQL readiness (with optional pgvector status) endpoints."""
 
 import logging
 
@@ -32,7 +32,7 @@ def get_health() -> HealthResponse:
 
 @router.get("/health/ready", response_model=ReadinessResponse)
 def get_readiness(response: Response) -> ReadinessResponse:
-    """Checks PostgreSQL connectivity and pgvector extension readiness."""
+    """Checks PostgreSQL readiness independently from optional pgvector capability."""
     try:
         checks = check_database_ready(engine)
     except SQLAlchemyError as exc:
@@ -46,12 +46,16 @@ def get_readiness(response: Response) -> ReadinessResponse:
 
     db_ok = checks["database"]
     vec_ok = checks["pgvector"]
-    if not (db_ok and vec_ok):
+    if not db_ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return ReadinessResponse(
             status="not_ready",
-            database="ok" if db_ok else "unavailable",
-            pgvector="ok" if vec_ok else "missing",
+            database="unavailable",
+            pgvector="unknown",
         )
 
-    return ReadinessResponse(status="ready", database="ok", pgvector="ok")
+    return ReadinessResponse(
+        status="ready",
+        database="ok",
+        pgvector="ok" if vec_ok else "unavailable",
+    )

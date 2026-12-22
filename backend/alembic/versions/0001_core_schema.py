@@ -1,28 +1,24 @@
-"""Initial TripWise AI schema with pgvector(768) support.
+"""Stage 1: Core TripWise AI relational schema (all 13 tables, no pgvector yet).
 
-Revision ID: 0001_initial_schema
+Revision ID: 0001_core_schema
 Revises:
-Create Date: 2026-12-21
+Create Date: 2026-12-22
 """
 
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0001_initial_schema"
+revision: str = "0001_core_schema"
 down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # Enable required PostgreSQL extensions
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
-
     op.create_table(
         "users",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
@@ -318,6 +314,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_research_docs_dest_type", "research_documents", ["destination_id", "source_type"])
 
+    # 13th table created without pgvector column/index; Stage 2 (0002_enable_pgvector) adds them.
     op.create_table(
         "research_document_chunks",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
@@ -330,24 +327,14 @@ def upgrade() -> None:
         sa.Column("chunk_index", sa.Integer(), nullable=False),
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("metadata", postgresql.JSONB(), nullable=False, server_default="{}"),
-        sa.Column("embedding", Vector(768), nullable=False),
         sa.Column("embedding_model", sa.String(length=120), nullable=False, server_default="nomic-embed-text"),
         sa.Column("embedding_dim", sa.Integer(), nullable=False, server_default="768"),
         sa.UniqueConstraint("document_id", "chunk_index", name="uq_doc_chunks_doc_idx"),
         sa.CheckConstraint("embedding_dim = 768", name="ck_chunk_embedding_dim_768"),
     )
-    op.create_index(
-        "ix_research_chunks_embedding_hnsw",
-        "research_document_chunks",
-        ["embedding"],
-        postgresql_using="hnsw",
-        postgresql_with={"m": 16, "ef_construction": 64},
-        postgresql_ops={"embedding": "vector_cosine_ops"},
-    )
 
 
 def downgrade() -> None:
-    op.drop_index("ix_research_chunks_embedding_hnsw", table_name="research_document_chunks")
     op.drop_table("research_document_chunks")
     op.drop_index("ix_research_docs_dest_type", table_name="research_documents")
     op.drop_table("research_documents")
@@ -372,4 +359,3 @@ def downgrade() -> None:
     op.drop_table("user_preferences")
     op.drop_index("ix_users_email", table_name="users")
     op.drop_table("users")
-    op.execute("DROP EXTENSION IF EXISTS vector")

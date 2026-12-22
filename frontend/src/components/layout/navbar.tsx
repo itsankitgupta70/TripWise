@@ -43,10 +43,10 @@ export function Navbar() {
 
         <div className="hidden items-center gap-2.5 md:flex">
           <Button variant="ghost" size="sm" asChild>
-            <Link href="/login">Sign In</Link>
+            <Link href="/dashboard">Dashboard</Link>
           </Button>
           <Button size="sm" asChild>
-            <Link href="/plan">Plan a Trip</Link>
+            <Link href="/trips/new">Plan a Trip</Link>
           </Button>
         </div>
 
@@ -84,10 +84,10 @@ export function Navbar() {
               ))}
               <div className="mt-3 flex flex-col gap-2 border-t border-warm-gray-200 pt-3">
                 <Button variant="outline" asChild onClick={() => setMobileOpen(false)}>
-                  <Link href="/login">Sign In</Link>
+                  <Link href="/dashboard">Dashboard</Link>
                 </Button>
                 <Button asChild onClick={() => setMobileOpen(false)}>
-                  <Link href="/plan">Plan a Trip</Link>
+                  <Link href="/trips/new">Plan a Trip</Link>
                 </Button>
               </div>
             </div>
