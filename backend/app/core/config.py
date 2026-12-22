@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     default_contingency_percent: int = Field(default=5, ge=0, le=25)
 
     # LLM provider chain (single-key OR multi-key comma list OR numbered _1, _2, ...)
-    llm_provider_order: str = "groq,gemini,openrouter,nvidia_nim,huggingface"
+    llm_provider_order: str = "cloudflare,groq,gemini,openrouter,nvidia_nim,cohere,sambanova,bytez,huggingface"
     groq_api_key: str = ""
     groq_api_keys: str = ""
     groq_model: str = "openai/gpt-oss-120b"
@@ -52,6 +52,25 @@ class Settings(BaseSettings):
     nvidia_nim_api_key: str = ""
     nvidia_nim_api_keys: str = ""
     nvidia_nim_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_api_tokens: str = ""
+    cloudflare_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    sambanova_enabled: bool = True
+    sambanova_api_key: str = ""
+    sambanova_api_keys: str = ""
+    sambanova_base_url: str = "https://api.sambanova.ai/v1"
+    sambanova_model: str = "gpt-oss-120b"
+    cohere_enabled: bool = True
+    cohere_api_key: str = ""
+    cohere_api_keys: str = ""
+    cohere_base_url: str = "https://api.cohere.com/compatibility/v1"
+    cohere_model: str = "command-a-03-2025"
+    bytez_enabled: bool = True
+    bytez_api_key: str = ""
+    bytez_api_keys: str = ""
+    bytez_base_url: str = "https://api.bytez.com/models/v2/openai/v1"
+    bytez_model: str = "Qwen/Qwen2.5-7B-Instruct"
     hf_token: str = ""
     hf_tokens: str = ""
     hf_model: str = "openai/gpt-oss-120b"
@@ -103,6 +122,10 @@ class Settings(BaseSettings):
             "gemini": (self.gemini_api_key, self.gemini_api_keys, "GEMINI_API_KEY_"),
             "openrouter": (self.openrouter_api_key, self.openrouter_api_keys, "OPENROUTER_API_KEY_"),
             "nvidia_nim": (self.nvidia_nim_api_key, self.nvidia_nim_api_keys, "NVIDIA_NIM_API_KEY_"),
+            "cloudflare": (self.cloudflare_api_token, self.cloudflare_api_tokens, "CLOUDFLARE_API_TOKEN_"),
+            "sambanova": (self.sambanova_api_key, self.sambanova_api_keys, "SAMBANOVA_API_KEY_"),
+            "cohere": (self.cohere_api_key, self.cohere_api_keys, "COHERE_API_KEY_"),
+            "bytez": (self.bytez_api_key, self.bytez_api_keys, "BYTEZ_API_KEY_"),
             "huggingface": (self.hf_token, self.hf_tokens, "HF_TOKEN_"),
         }
         if name not in single_map:
@@ -113,7 +136,7 @@ class Settings(BaseSettings):
 
         _PLACEHOLDERS = {
             "key1", "key2", "key3", "key4", "key5",
-            "your_api_key", "your-api-key", "replace_me", "placeholder",
+            "your_api_key", "your-api-key", "your_api_token", "replace_me", "placeholder",
         }
 
         def _add(raw: str, source: str) -> None:
@@ -158,6 +181,38 @@ class Settings(BaseSettings):
     def get_provider_keys(self, provider: str) -> list[str]:
         """Collect all configured keys for a provider (deduplicated, order preserved)."""
         return [key for key, _ in self.get_provider_key_entries(provider)]
+
+    def get_cloudflare_account_for_token(self, token: str) -> str:
+        """Resolve the Cloudflare Account ID paired with a specific API token.
+
+        Supports `CLOUDFLARE_ACCOUNT_ID_N` + `CLOUDFLARE_API_TOKEN_N` pairs (env or `.env`),
+        falling back to default `CLOUDFLARE_ACCOUNT_ID`.
+        """
+        clean_tok = (token or "").strip()
+        if not clean_tok:
+            return (self.cloudflare_account_id or "").strip()
+
+        raw_vars: dict[str, str] = {}
+        env_file = self.model_config.get("env_file")
+        if env_file and isinstance(env_file, (str, Path)) and Path(env_file).is_file():
+            for line in Path(env_file).read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or "=" not in stripped:
+                    continue
+                ek, ev = stripped.split("=", 1)
+                raw_vars[ek.strip().upper()] = ev.strip()
+        for k, v in os.environ.items():
+            raw_vars[k.upper()] = v.strip()
+
+        for k, v in raw_vars.items():
+            if k.startswith("CLOUDFLARE_API_TOKEN_") and v == clean_tok:
+                suffix = k[len("CLOUDFLARE_API_TOKEN_") :]
+                if suffix.isdigit():
+                    acct = raw_vars.get(f"CLOUDFLARE_ACCOUNT_ID_{suffix}", "").strip()
+                    if acct:
+                        return acct
+
+        return (self.cloudflare_account_id or "").strip()
 
 
 @lru_cache

@@ -51,6 +51,11 @@ export interface MvpItineraryItem {
   provenance: "web_researched" | "rag_seeded" | "estimated" | "user_added";
   source_url?: string | null;
   is_locked: boolean;
+  allocation_scope: "daily" | "trip";
+  is_selected: boolean;
+  check_in_date: string | null;
+  check_out_date: string | null;
+  stay_nights: number | null;
 }
 
 export interface MvpItineraryDay {
@@ -126,6 +131,8 @@ export interface MvpBudgetBreakdown {
   trip_id: string;
   traveler_count: number;
   latest: MvpBudgetEstimate;
+  daily_total: string;
+  trip_level_total: string;
   by_day: {
     day_number: number;
     theme_title: string;

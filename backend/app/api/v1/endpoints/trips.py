@@ -1,6 +1,8 @@
 """MVP endpoints for destinations, trips, deterministic planning, and budget explorer."""
 
+from datetime import date
 from decimal import Decimal
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -40,6 +42,7 @@ from app.services.demo_planner import (
 )
 from app.services.llm_agent_planner import RealPlannedItem, generate_real_llm_plan
 from app.services.llm_service import AllProvidersFailedError
+from app.services.travel_guide_pdf import InvalidTripDataError, build_travel_guide_pdf
 
 router = APIRouter(tags=["mvp"])
 
@@ -90,6 +93,34 @@ def _latest_agent_run(db: Session, trip_id: UUID) -> AgentRun | None:
     ).scalar_one_or_none()
 
 
+def _item_metadata(item: ItineraryItem) -> dict[str, Any]:
+    return item.metadata_json or {}
+
+
+def _item_is_selected(item: ItineraryItem) -> bool:
+    if item.category != "transport":
+        return True
+    return bool(_item_metadata(item).get("is_selected", True))
+
+
+def _item_allocation_scope(item: ItineraryItem) -> str:
+    scope = _item_metadata(item).get("allocation_scope")
+    if scope in {"daily", "trip"}:
+        return scope
+    return "trip" if item.category == "accommodation" else "daily"
+
+
+def _metadata_date(value: object, fallback: date | None) -> date | None:
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return fallback
+    return fallback
+
+
 def _recalculate_and_persist_budget(
     db: Session,
     trip: Trip,
@@ -109,6 +140,7 @@ def _recalculate_and_persist_budget(
         [
             BudgetLineItem(category=i.category, unit_cost=i.unit_cost, quantity=i.quantity)
             for i in items
+            if _item_is_selected(i)
         ],
         target_budget=effective_target,
         traveler_count=trip.traveler_count,
@@ -157,6 +189,34 @@ def _serialize_trip_detail(db: Session, trip: Trip) -> TripDetailOut:
     day_outs: list[ItineraryDayOut] = []
     for day in days:
         sorted_items = sorted(day.items, key=lambda x: (x.sort_order, str(x.start_time or "")))
+        serialized_items: list[ItineraryItemOut] = []
+        for item in sorted_items:
+            metadata = _item_metadata(item)
+            stay_nights = metadata.get("stay_nights")
+            if item.category == "accommodation":
+                if not isinstance(stay_nights, int) or stay_nights < 1:
+                    stay_nights = max(1, (trip.end_date - trip.start_date).days)
+            else:
+                stay_nights = None
+            serialized_items.append(
+                ItineraryItemOut.model_validate(item).model_copy(
+                    update={
+                        "allocation_scope": _item_allocation_scope(item),
+                        "is_selected": _item_is_selected(item),
+                        "check_in_date": (
+                            _metadata_date(metadata.get("check_in_date"), trip.start_date)
+                            if item.category == "accommodation"
+                            else None
+                        ),
+                        "check_out_date": (
+                            _metadata_date(metadata.get("check_out_date"), trip.end_date)
+                            if item.category == "accommodation"
+                            else None
+                        ),
+                        "stay_nights": stay_nights,
+                    }
+                )
+            )
         day_outs.append(
             ItineraryDayOut(
                 id=day.id,
@@ -164,7 +224,7 @@ def _serialize_trip_detail(db: Session, trip: Trip) -> TripDetailOut:
                 calendar_date=day.calendar_date,
                 theme_title=day.theme_title,
                 notes=day.notes,
-                items=[ItineraryItemOut.model_validate(item) for item in sorted_items],
+                items=serialized_items,
             )
         )
 
@@ -340,6 +400,21 @@ def plan_trip(
                         provenance=it.provenance,
                         source_url=it.source_url,
                         is_locked=True,
+                        allocation_scope=_item_allocation_scope(it),
+                        is_selected=_item_is_selected(it),
+                        check_in_date=_metadata_date(
+                            _item_metadata(it).get("check_in_date"), trip.start_date
+                        ),
+                        check_out_date=_metadata_date(
+                            _item_metadata(it).get("check_out_date"), trip.end_date
+                        ),
+                        stay_nights=(
+                            _item_metadata(it).get("stay_nights")
+                            if isinstance(_item_metadata(it).get("stay_nights"), int)
+                            else max(1, (trip.end_date - trip.start_date).days)
+                            if it.category == "accommodation"
+                            else None
+                        ),
                     )
                 )
 
@@ -456,7 +531,23 @@ def plan_trip(
                 provenance=item.provenance,
                 source_url=getattr(item, "source_url", None),
                 is_locked=bool(getattr(item, "is_locked", False)),
-                metadata_json={"execution_mode": exec_mode},
+                metadata_json={
+                    "execution_mode": exec_mode,
+                    "allocation_scope": item.allocation_scope,
+                    "is_selected": item.is_selected,
+                    **(
+                        {
+                            "check_in_date": item.check_in_date.isoformat(),
+                            "check_out_date": item.check_out_date.isoformat(),
+                            "stay_nights": item.stay_nights,
+                        }
+                        if item.category == "accommodation"
+                        and item.check_in_date is not None
+                        and item.check_out_date is not None
+                        and item.stay_nights is not None
+                        else {}
+                    ),
+                },
             )
         )
 
@@ -516,20 +607,39 @@ def get_trip_budget(trip_id: UUID, db: Session = Depends(get_db)) -> BudgetBreak
         .order_by(ItineraryDay.day_number.asc())
     ).scalars().all()
 
-    by_day = []
+    by_day: list[dict[str, Any]] = []
+    daily_total = Decimal("0.00")
+    trip_level_total = Decimal("0.00")
     for day in days:
-        total = q2(sum((i.total_cost for i in day.items), Decimal("0.00")))
+        daily_items = [
+            item
+            for item in day.items
+            if _item_allocation_scope(item) == "daily" and _item_is_selected(item)
+        ]
+        total = q2(sum((item.total_cost for item in daily_items), Decimal("0.00")))
+        daily_total = q2(daily_total + total)
+        trip_level_total = q2(
+            trip_level_total
+            + sum(
+                (
+                    item.total_cost
+                    for item in day.items
+                    if _item_allocation_scope(item) == "trip" and _item_is_selected(item)
+                ),
+                Decimal("0.00"),
+            )
+        )
         by_day.append(
             {
                 "day_number": day.day_number,
                 "theme_title": day.theme_title or f"Day {day.day_number}",
                 "total": str(total),
-                "item_count": len(day.items),
+                "item_count": len(daily_items),
             }
         )
 
     grand = latest.grand_total if latest.grand_total > 0 else Decimal("1.00")
-    by_category = [
+    by_category: list[dict[str, Any]] = [
         {"category": "accommodation", "label": "Accommodation", "amount": str(latest.accommodation_total), "share": float(q2(latest.accommodation_total / grand * 100))},
         {"category": "activity", "label": "Activities", "amount": str(latest.activities_total), "share": float(q2(latest.activities_total / grand * 100))},
         {"category": "food", "label": "Food & Dining", "amount": str(latest.food_total), "share": float(q2(latest.food_total / grand * 100))},
@@ -542,10 +652,71 @@ def get_trip_budget(trip_id: UUID, db: Session = Depends(get_db)) -> BudgetBreak
         trip_id=trip.id,
         traveler_count=trip.traveler_count,
         latest=BudgetEstimateOut.model_validate(latest),
+        daily_total=str(daily_total),
+        trip_level_total=str(trip_level_total),
         by_day=by_day,
         by_category=by_category,
         swap_history=latest_run.swap_history if latest_run else [],
         warnings=latest_run.warnings if latest_run else [],
+    )
+
+
+@router.get(
+    "/trips/{trip_id}/export/pdf",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Download the saved trip travel guide as a PDF.",
+            "content": {
+                "application/pdf": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            },
+        }
+    },
+)
+def export_trip_pdf(trip_id: UUID, db: Annotated[Session, Depends(get_db)]) -> Response:
+    trip = db.get(Trip, trip_id)
+    if trip is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+
+    days = db.execute(
+        select(ItineraryDay)
+        .options(selectinload(ItineraryDay.items))
+        .where(ItineraryDay.trip_id == trip.id)
+        .order_by(ItineraryDay.day_number.asc())
+    ).scalars().all()
+    research_documents = (
+        db.execute(
+            select(ResearchDocument)
+            .where(ResearchDocument.destination_id == trip.destination_id)
+            .order_by(ResearchDocument.fetched_at.desc())
+        )
+        .scalars()
+        .all()
+        if trip.destination_id is not None
+        else []
+    )
+    budget = _latest_budget(db, trip.id)
+    if budget is None:
+        budget = _recalculate_and_persist_budget(db, trip)
+    try:
+        pdf_content = build_travel_guide_pdf(
+            trip,
+            days,
+            budget,
+            research_documents,
+        )
+    except InvalidTripDataError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    return Response(
+        content=pdf_content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="tripwise-travel-guide.pdf"'},
     )
 
 
@@ -577,7 +748,11 @@ def update_itinerary_item(
     trip = db.get(Trip, trip_id)
     if trip is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
-    item = db.get(ItineraryItem, item_id)
+    item = db.execute(
+        select(ItineraryItem)
+        .join(ItineraryDay, ItineraryItem.day_id == ItineraryDay.id)
+        .where(ItineraryItem.id == item_id, ItineraryDay.trip_id == trip.id)
+    ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Itinerary item not found.")
 
@@ -589,6 +764,37 @@ def update_itinerary_item(
         item.quantity = payload.quantity
     if payload.is_locked is not None:
         item.is_locked = payload.is_locked
+    if payload.is_selected is not None:
+        if item.category != "transport":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only transportation options can be selected.",
+            )
+        options = db.execute(
+            select(ItineraryItem)
+            .join(ItineraryDay, ItineraryItem.day_id == ItineraryDay.id)
+            .where(ItineraryDay.trip_id == trip.id, ItineraryItem.category == "transport")
+        ).scalars().all()
+        if payload.is_selected:
+            for option in options:
+                option.metadata_json = {
+                    **_item_metadata(option),
+                    "allocation_scope": _item_allocation_scope(option),
+                    "is_selected": option.id == item.id,
+                }
+        elif _item_is_selected(item) and not any(
+            option.id != item.id and _item_is_selected(option) for option in options
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Select another transportation option before deselecting this one.",
+            )
+        else:
+            item.metadata_json = {
+                **_item_metadata(item),
+                "allocation_scope": _item_allocation_scope(item),
+                "is_selected": False,
+            }
     item.total_cost = q2(item.unit_cost * Decimal(item.quantity))
 
     db.commit()

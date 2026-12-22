@@ -88,6 +88,11 @@ class ItineraryItemOut(BaseModel):
     provenance: str
     source_url: str | None = None
     is_locked: bool
+    allocation_scope: Literal["daily", "trip"] = "daily"
+    is_selected: bool = True
+    check_in_date: date | None = None
+    check_out_date: date | None = None
+    stay_nights: int | None = None
 
 
 class ItineraryDayOut(BaseModel):
@@ -168,12 +173,15 @@ class UpdateItemRequest(BaseModel):
     unit_cost: Decimal | None = Field(default=None, ge=0)
     quantity: int | None = Field(default=None, ge=1, le=50)
     is_locked: bool | None = None
+    is_selected: bool | None = None
 
 
 class BudgetBreakdownResponse(BaseModel):
     trip_id: UUID
     traveler_count: int
     latest: BudgetEstimateOut
+    daily_total: str
+    trip_level_total: str
     by_day: list[dict[str, Any]]
     by_category: list[dict[str, Any]]
     swap_history: list[dict[str, Any]]

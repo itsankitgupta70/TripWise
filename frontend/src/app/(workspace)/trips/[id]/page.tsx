@@ -5,8 +5,11 @@ import Link from "next/link";
 import {
   BedDouble,
   Compass,
+  ExternalLink,
   Lock,
+  Map as MapIcon,
   MapPin,
+  Route,
   TrainFront,
   Trash2,
   Unlock,
@@ -14,12 +17,19 @@ import {
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { DownloadGuideButton } from "@/components/shared/download-guide-button";
 import { Badge, ProvenanceBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getUserErrorMessage } from "@/lib/errors";
+import {
+  buildGoogleMapsSearchUrl,
+  getLocationQuery,
+  hasPhysicalLocation,
+  openDirectionsWithGeolocation,
+} from "@/lib/maps";
 import { cn, formatCurrency } from "@/lib/utils";
 import { mvpApi } from "@/services/mvp-api";
 import type { MvpItineraryItem, MvpTripDetail } from "@/types/mvp";
@@ -86,6 +96,19 @@ export default function TripWorkspacePage({
     }
   };
 
+  const selectTransport = async (item: MvpItineraryItem) => {
+    setBusyItemId(item.id);
+    try {
+      const updated = await mvpApi.updateItem(id, item.id, { is_selected: true });
+      setTrip(updated);
+      toast.success("Transportation selected; budget recalculated");
+    } catch (err) {
+      toast.error(getUserErrorMessage(err));
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col gap-5">
@@ -99,9 +122,12 @@ export default function TripWorkspacePage({
     return <ErrorState message={error ?? "Trip not found."} />;
   }
 
-  const currentDay = trip.days.find((d) => d.day_number === activeDay) ?? trip.days[0];
+  const currentDay = trip.days.find((d) => d.day_number === activeDay);
   const dayTotal = (currentDay?.items ?? []).reduce(
-    (sum, i) => sum + Number.parseFloat(i.total_cost),
+    (sum, item) =>
+      item.allocation_scope === "daily" && item.is_selected
+        ? sum + Number.parseFloat(item.total_cost)
+        : sum,
     0
   );
   const budget = trip.latest_budget;
@@ -157,19 +183,28 @@ export default function TripWorkspacePage({
       </div>
 
       {/* Workspace Sub-Navigation */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-warm-gray-200 pb-3">
-        <Button size="sm" variant="default" asChild>
-          <Link href={`/trips/${trip.id}`}>Itinerary</Link>
-        </Button>
-        <Button size="sm" variant="outline" asChild>
-          <Link href={`/trips/${trip.id}/budget`}>
-            <Wallet className="h-3.5 w-3.5" />
-            Budget Explorer
-          </Link>
-        </Button>
-        <Button size="sm" variant="ghost" asChild>
-          <Link href={`/trips/${trip.id}/planning`}>Agent Execution Trace</Link>
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warm-gray-200 pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="default" asChild>
+            <Link href={`/trips/${trip.id}`}>Itinerary</Link>
+          </Button>
+          <Button size="sm" variant="outline" asChild>
+            <Link href={`/trips/${trip.id}/map`}>
+              <MapIcon className="h-3.5 w-3.5" />
+              View Trip Map
+            </Link>
+          </Button>
+          <Button size="sm" variant="outline" asChild>
+            <Link href={`/trips/${trip.id}/budget`}>
+              <Wallet className="h-3.5 w-3.5" />
+              Budget Explorer
+            </Link>
+          </Button>
+          <Button size="sm" variant="ghost" asChild>
+            <Link href={`/trips/${trip.id}/planning`}>Agent Execution Trace</Link>
+          </Button>
+        </div>
+        <DownloadGuideButton tripId={trip.id} tripTitle={trip.title} />
       </div>
 
       {/* Main Split View */}
@@ -213,6 +248,16 @@ export default function TripWorkspacePage({
               </div>
 
               <div className="flex flex-col gap-3">
+                {currentDay.items.length === 0 ? (
+                  <Card className="p-6 text-center">
+                    <p className="font-heading text-[15px] font-semibold text-charcoal">
+                      No itinerary items for Day {currentDay.day_number}
+                    </p>
+                    <p className="mt-1 font-sans text-[13px] text-warm-gray-700">
+                      This day has no saved activities, meals, or transfers.
+                    </p>
+                  </Card>
+                ) : null}
                 {currentDay.items.map((item) => {
                   const meta = categoryMeta[item.category];
                   const Icon = meta.Icon;
@@ -239,10 +284,35 @@ export default function TripWorkspacePage({
                           {item.is_locked ? (
                             <Badge variant="forest">Locked</Badge>
                           ) : null}
+                          {item.category === "transport" ? (
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 font-sans text-[10.5px] font-medium",
+                                item.is_selected
+                                  ? "bg-forest-soft text-forest"
+                                  : "bg-ivory-muted text-warm-gray-700"
+                              )}
+                            >
+                              {item.is_selected
+                                ? "Selected · included in budget"
+                                : "Alternative · not budgeted"}
+                            </span>
+                          ) : null}
+                          {item.allocation_scope === "trip" ? (
+                            <span className="rounded-full bg-forest-soft px-2 py-0.5 font-sans text-[10.5px] font-medium text-forest">
+                              Stay · {item.stay_nights ?? "multi"} night(s)
+                            </span>
+                          ) : null}
                         </div>
                         {item.description ? (
                           <p className="mt-1 font-sans text-[13.5px] leading-relaxed text-warm-gray-700">
                             {item.description}
+                          </p>
+                        ) : null}
+                        {item.allocation_scope === "trip" ? (
+                          <p className="mt-1 font-sans text-[12px] text-warm-gray-700">
+                          Check-in {item.check_in_date ?? trip.start_date} · Check-out{" "}
+                          {item.check_out_date ?? trip.end_date}; cost is counted once for the trip.
                           </p>
                         ) : null}
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -267,12 +337,49 @@ export default function TripWorkspacePage({
                             {formatCurrency(item.unit_cost, trip.currency)} × {item.quantity}
                           </span>
                         </div>
+                        {hasPhysicalLocation(item) ? (() => {
+                          const locQuery = getLocationQuery(item, trip.destination_name);
+                          if (!locQuery) return null;
+                          return (
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              <a
+                                href={buildGoogleMapsSearchUrl(locQuery)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`View ${item.title} on Google Maps`}
+                                className="inline-flex items-center gap-1 rounded-md border border-warm-gray-200 bg-ivory px-2.5 py-1 font-heading text-[11px] font-semibold text-charcoal hover:bg-ivory-muted"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                View on Map
+                              </a>
+                              <button
+                                type="button"
+                                aria-label={`Get directions to ${item.title}`}
+                                onClick={() => openDirectionsWithGeolocation(locQuery)}
+                                className="inline-flex items-center gap-1 rounded-md bg-forest px-2.5 py-1 font-heading text-[11px] font-semibold text-ivory hover:bg-forest-hover cursor-pointer"
+                              >
+                                <Route className="h-3 w-3" />
+                                Get Directions
+                              </button>
+                            </div>
+                          );
+                        })() : null}
                       </div>
                       <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end">
                         <span className="font-heading text-[16px] font-bold text-charcoal tabular-nums">
                           {formatCurrency(item.total_cost, trip.currency)}
                         </span>
                         <div className="flex items-center gap-1">
+                          {item.category === "transport" && !item.is_selected ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busyItemId !== null}
+                              onClick={() => void selectTransport(item)}
+                            >
+                              Select
+                            </Button>
+                          ) : null}
                           <Button
                             variant="ghost"
                             size="icon"
@@ -304,7 +411,20 @@ export default function TripWorkspacePage({
                 })}
               </div>
             </div>
-          ) : null}
+          ) : (
+            <Card className="p-6 text-center">
+              <p className="font-heading text-[15px] font-semibold text-charcoal">
+                {trip.days.length === 0
+                  ? "No itinerary days have been saved yet"
+                  : `Day ${activeDay} is not available`}
+              </p>
+              <p className="mt-1 font-sans text-[13px] text-warm-gray-700">
+                {trip.days.length === 0
+                  ? "Generate a trip plan to create its day-by-day itinerary."
+                  : "Choose one of the available itinerary days above."}
+              </p>
+            </Card>
+          )}
         </div>
 
         {/* Right: Sticky Summary & Budget Snapshot */}

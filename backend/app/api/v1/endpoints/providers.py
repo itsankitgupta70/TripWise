@@ -16,7 +16,17 @@ from app.services.llm_service import get_provider_model, test_provider_connectio
 
 router = APIRouter(prefix="/providers", tags=["providers"])
 
-ProviderName = Literal["groq", "gemini", "openrouter", "nvidia_nim", "huggingface"]
+ProviderName = Literal[
+    "groq",
+    "gemini",
+    "openrouter",
+    "nvidia_nim",
+    "cloudflare",
+    "cohere",
+    "sambanova",
+    "bytez",
+    "huggingface",
+]
 
 
 class ProviderTestRequest(BaseModel):
@@ -102,8 +112,17 @@ def toggle_provider(provider: ProviderName, payload: ToggleProviderRequest) -> d
 
 @router.post("/test")
 def run_provider_test(payload: ProviderTestRequest) -> dict:
-    """Send a real minimal JSON prompt to one or all configured providers."""
+    """Send a real minimal JSON prompt to every key of one or all configured providers.
+
+    Returns HTTP 200 with per-provider/per-key diagnostics (`success: false` and exact
+    status category like `Model deprecated` or `Billing required` when upstream fails).
+    """
     settings = get_settings()
     targets = [payload.provider] if payload.provider else settings.provider_priority_list
     results = [test_provider_connection(name, settings) for name in targets]
-    return {"results": results}
+    failed_count = sum(1 for r in results if not r.get("success"))
+    return {
+        "all_healthy": failed_count == 0,
+        "failed_count": failed_count,
+        "results": results,
+    }

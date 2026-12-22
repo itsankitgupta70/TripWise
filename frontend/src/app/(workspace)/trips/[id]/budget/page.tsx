@@ -223,6 +223,9 @@ export default function BudgetExplorerPage({
             <h2 className="font-heading text-[16px] font-semibold text-charcoal">
               Day-by-Day Spend Breakdown
             </h2>
+            <p className="mt-1 font-sans text-[12.5px] text-warm-gray-700">
+              Daily spend excludes trip-level stays and unselected transportation alternatives.
+            </p>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full border-collapse text-left text-[13.5px]">
                 <thead>
@@ -244,6 +247,23 @@ export default function BudgetExplorerPage({
                   ))}
                 </tbody>
               </table>
+            </div>
+            <div className="mt-4 rounded-lg bg-ivory-muted px-4 py-3 font-sans text-[12.5px] text-warm-gray-700">
+              <p>
+                Daily expenses: <strong>{fmt(data.daily_total)}</strong> · Trip-level stays:{" "}
+                <strong>{fmt(data.trip_level_total)}</strong>
+              </p>
+              <p className="mt-1">
+                Planned subtotal before contingency:{" "}
+                <strong>
+                  {fmt(
+                    String(
+                      Number.parseFloat(latest.grand_total) -
+                        Number.parseFloat(latest.contingency_total)
+                    )
+                  )}
+                </strong>
+              </p>
             </div>
           </Card>
         </div>

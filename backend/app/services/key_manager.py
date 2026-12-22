@@ -30,6 +30,10 @@ PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "gemini": "Gemini",
     "openrouter": "OpenRouter",
     "nvidia_nim": "NVIDIA NIM",
+    "cloudflare": "Cloudflare Workers AI",
+    "sambanova": "SambaNova Cloud",
+    "cohere": "Cohere",
+    "bytez": "Bytez",
     "huggingface": "Hugging Face",
 }
 

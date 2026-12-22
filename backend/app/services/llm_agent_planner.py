@@ -38,6 +38,7 @@ from app.services.research_service import ResearchBundle, ResearchProvider, get_
 from app.services.trip_context import TripContext
 
 MAX_OPTIMIZATION_ITERATIONS = 4
+MAX_DAY_COVERAGE_REPAIR_ATTEMPTS = 3
 
 GRAPH_NODE_NAMES: tuple[str, ...] = (
     "supervisor",
@@ -190,6 +191,11 @@ class RealPlannedItem:
     provenance: str = "estimated"
     source_url: str | None = None
     is_locked: bool = False
+    allocation_scope: str = "daily"
+    is_selected: bool = True
+    check_in_date: date | None = None
+    check_out_date: date | None = None
+    stay_nights: int | None = None
 
     @property
     def total_cost(self) -> Decimal:
@@ -275,6 +281,11 @@ def _safe_parse_time(hhmm: str, fallback: str = "10:00") -> time:
         return time(hour=int(fh), minute=int(fm))
 
 
+def _missing_day_numbers(day_numbers: list[int], duration_days: int) -> list[int]:
+    covered_days = {day for day in day_numbers if 1 <= day <= duration_days}
+    return sorted(set(range(1, duration_days + 1)) - covered_days)
+
+
 def _verified_url(candidate: str | None, valid_urls: set[str]) -> tuple[str | None, str]:
     if candidate:
         clean = candidate.strip()
@@ -299,9 +310,17 @@ def _stay_quantity(opt: AccommodationOption, ctx: TripContext) -> int:
     return ctx.nights * ctx.rooms_needed
 
 
+def _is_budget_item(item: RealPlannedItem) -> bool:
+    return item.category != "transport" or item.is_selected
+
+
 def _calc_budget_for_items(items: list[RealPlannedItem], ctx: TripContext) -> BudgetSummary:
     return calculate_budget(
-        [BudgetLineItem(category=i.category, unit_cost=i.unit_cost, quantity=i.quantity) for i in items],
+        [
+            BudgetLineItem(category=i.category, unit_cost=i.unit_cost, quantity=i.quantity)
+            for i in items
+            if _is_budget_item(i)
+        ],
         target_budget=ctx.total_budget,
         traveler_count=ctx.traveler_count,
         currency=ctx.currency,
@@ -352,10 +371,41 @@ def _assemble_items(state: TripState) -> tuple[list[dict[str, Any]], list[RealPl
                 cost_tier=stay_sel.cost_tier or "budget",
                 provenance=stay_prov,
                 source_url=stay_url,
+                allocation_scope="trip",
+                check_in_date=ctx.start_date,
+                check_out_date=ctx.start_date + timedelta(days=ctx.nights),
+                stay_nights=ctx.nights,
             )
         )
 
-    for idx, t in enumerate(trn_out.items[:2]):
+    transport_options = list(trn_out.items[:2])
+    if trn_out.cheaper_alternative is not None:
+        alternative = trn_out.cheaper_alternative
+        alternative_key = (
+            alternative.title.strip().casefold(),
+            alternative.location_name.strip().casefold(),
+            q2(alternative.estimated_unit_cost_inr),
+        )
+        existing_keys = {
+            (
+                option.title.strip().casefold(),
+                option.location_name.strip().casefold(),
+                q2(option.estimated_unit_cost_inr),
+            )
+            for option in transport_options
+        }
+        if alternative_key not in existing_keys:
+            transport_options.append(alternative)
+
+    locked_transport_selected = any(
+        item.category == "transport" and item.is_locked and item.is_selected
+        for item in items
+    )
+    cheapest_option = min(
+        transport_options,
+        key=lambda option: q2(option.estimated_unit_cost_inr),
+    )
+    for idx, t in enumerate(transport_options):
         t_url, t_prov = _verified_url(t.source_url, valid_urls)
         items.append(
             RealPlannedItem(
@@ -372,6 +422,7 @@ def _assemble_items(state: TripState) -> tuple[list[dict[str, Any]], list[RealPl
                 cost_tier="budget",
                 provenance=t_prov,
                 source_url=t_url,
+                is_selected=not locked_transport_selected and t is cheapest_option,
             )
         )
 
@@ -546,10 +597,11 @@ def _node_transportation(state: TripState) -> dict[str, Any]:
     research = state["research"]
     trn_out, trn_resp = generate_structured_json(
         (
-            f"You are the Transportation Agent. Propose 1–2 realistic arrival/local transport options for "
+            f"You are the Transportation Agent. Propose 1–2 mutually exclusive outbound journey options for "
             f"{ctx.traveler_count} traveler(s) from {ctx.origin} to {ctx.destination}, staying under "
             f"{ctx.currency} {ctx.category_guide['transport']} total for the whole group if feasible. "
-            "Also provide one cheaper_alternative (e.g. train/bus/metro/shared auto). "
+            "These options describe alternate ways to make the same journey; they are not additive legs. "
+            "Also provide one cheaper_alternative (e.g. train or bus), which may duplicate an item. "
             "Only include source_url if it appears verbatim in the research block."
         ),
         f"{ctx.to_prompt_block()}\n{state['grounding']}\n\n{research.to_prompt_block(['transport'])}",
@@ -636,19 +688,63 @@ def _node_food(state: TripState) -> dict[str, Any]:
     ctx = state["ctx"]
     research = state["research"]
     diet_label = ", ".join(ctx.dietary_restrictions) or "Standard local options"
+    system_prompt = (
+        f"You are the Food Agent for {ctx.destination}. Recommend up to 2 affordable local meals per day "
+        f"(lunch and dinner) for ALL {ctx.duration_days} day(s) strictly honoring dietary preference: {diet_label}. "
+        f"Include at least one researched, destination-appropriate meal for every day_number from 1 through {ctx.duration_days}; "
+        "do not invent restaurants or use generic placeholder meals. Keep total food cost for ALL "
+        f"{ctx.traveler_count} travelers under {ctx.currency} {ctx.category_guide['food']}. "
+        "Only include source_url if verbatim from the research block."
+    )
+    research_prompt = f"{ctx.to_prompt_block()}\n{state['grounding']}\n\n{research.to_prompt_block(['food'])}"
     food_out, food_resp = generate_structured_json(
-        (
-            f"You are the Food Agent for {ctx.destination}. Recommend 2 affordable local meals per day (lunch and dinner) "
-            f"for ALL {ctx.duration_days} day(s) strictly honoring dietary preference: {diet_label}. "
-            f"Keep total food cost for ALL {ctx.traveler_count} travelers under {ctx.currency} {ctx.category_guide['food']}. "
-            "Only include source_url if verbatim from the research block."
-        ),
-        f"{ctx.to_prompt_block()}\n{state['grounding']}\n\n{research.to_prompt_block(['food'])}",
+        system_prompt,
+        research_prompt,
         FoodOut,
         only_provider=state.get("only_provider"),
         agent_name="Food Agent",
-        max_tokens=2400,
+        max_tokens=5000,
     )
+    missing_days = _missing_day_numbers(
+        [meal.day_number for meal in food_out.meals], ctx.duration_days
+    )
+    food_repair_attempts = 0
+    while missing_days and food_repair_attempts < MAX_DAY_COVERAGE_REPAIR_ATTEMPTS:
+        food_repair_attempts += 1
+        missing_this_attempt = set(missing_days)
+        repair_out, food_resp = generate_structured_json(
+            system_prompt,
+            (
+                f"{research_prompt}\n\nAdd researched, non-duplicate meal recommendations ONLY for "
+                f"the uncovered day_number(s) {missing_days}. Return at least one real, destination-appropriate "
+                "meal for each listed day. Do not repeat existing meals, invent a restaurant, or use a "
+                "placeholder. Preserve the existing recommendations shown here:\n"
+                f"{food_out.model_dump_json()}"
+            ),
+            FoodOut,
+            only_provider=state.get("only_provider"),
+            agent_name="Food Agent day-coverage repair",
+            max_tokens=6000,
+        )
+        existing_meals = list(food_out.meals)
+        seen_meals = {
+            (meal.day_number, meal.title.strip().casefold())
+            for meal in existing_meals
+        }
+        for meal in repair_out.meals:
+            meal_key = (meal.day_number, meal.title.strip().casefold())
+            if meal.day_number in missing_this_attempt and meal_key not in seen_meals:
+                existing_meals.append(meal)
+                seen_meals.add(meal_key)
+        food_out = FoodOut(summary=food_out.summary, meals=existing_meals)
+        missing_days = _missing_day_numbers(
+            [meal.day_number for meal in food_out.meals], ctx.duration_days
+        )
+    if missing_days:
+        raise ValueError(
+            f"Food Agent omitted itinerary day(s) {missing_days} after "
+            f"{food_repair_attempts} correction attempt(s)."
+        )
     return {
         "food_out": food_out,
         "events": [
@@ -662,7 +758,12 @@ def _node_food(state: TripState) -> dict[str, Any]:
                     food_resp.provider,
                     food_resp.model,
                     food_resp.fallback_events,
-                    {"summary": food_out.summary, "meals_count": len(food_out.meals)},
+                    {
+                        "summary": food_out.summary,
+                        "meals_count": len(food_out.meals),
+                        "scheduled_days": sorted({meal.day_number for meal in food_out.meals}),
+                        "coverage_repair_attempts": food_repair_attempts,
+                    },
                 ),
             )
         ],
@@ -673,22 +774,76 @@ def _node_food(state: TripState) -> dict[str, Any]:
 def _node_activity(state: TripState) -> dict[str, Any]:
     ctx = state["ctx"]
     research = state["research"]
-    stops_hint = {"relaxed": 2, "balanced": 2, "packed": 3}.get(ctx.travel_style, 2)
+    stops_hint = {"relaxed": 1, "balanced": 1, "packed": 2}.get(ctx.travel_style, 1)
     interests_label = ", ".join(ctx.interests) or "Iconic destination experiences"
+    system_prompt = (
+        f"You are the Activity Agent for {ctx.destination}. ONLY propose real attractions located inside {ctx.destination}! "
+        "Use only named places supported by the verified web research; do not invent venues, tours, markets, "
+        "or one-off events. Never propose a bonfire or any open-fire activity. "
+        f"Propose a destination-accurate theme for each day (1..{ctx.duration_days}) and about {stops_hint} "
+        f"distinct, researched activities per day matching style '{ctx.travel_style}' and interests '{interests_label}'. "
+        f"Include at least one real, research-supported activity for every day_number from 1 through {ctx.duration_days}; "
+        "do not invent attractions, reuse one activity across days, or use placeholders. Keep total activity fees for ALL "
+        f"{ctx.traveler_count} travelers under {ctx.currency} {ctx.category_guide['activity']} (0 for free landmarks). "
+        "Only include source_url if verbatim from the research block."
+    )
+    research_prompt = (
+        f"{ctx.to_prompt_block()}\n{state['grounding']}\n\n"
+        f"{research.to_prompt_block(['attraction'], limit_per_cat=8)}"
+    )
     act_out, act_resp = generate_structured_json(
-        (
-            f"You are the Activity Agent for {ctx.destination}. ONLY propose real attractions located inside {ctx.destination}! "
-            f"Propose a destination-accurate theme for each day (1..{ctx.duration_days}) and ~{stops_hint} non-duplicate activities per day "
-            f"matching style '{ctx.travel_style}' and interests '{interests_label}'. "
-            f"Keep total activity fees for ALL {ctx.traveler_count} travelers under {ctx.currency} {ctx.category_guide['activity']} (0 for free landmarks). "
-            "Only include source_url if verbatim from the research block."
-        ),
-        f"{ctx.to_prompt_block()}\n{state['grounding']}\n\n{research.to_prompt_block(['attraction'])}",
+        system_prompt,
+        research_prompt,
         ActivityOut,
         only_provider=state.get("only_provider"),
         agent_name="Activity Agent",
-        max_tokens=2600,
+        max_tokens=5500,
     )
+    missing_days = _missing_day_numbers(
+        [activity.day_number for activity in act_out.activities], ctx.duration_days
+    )
+    activity_repair_attempts = 0
+    while missing_days and activity_repair_attempts < MAX_DAY_COVERAGE_REPAIR_ATTEMPTS:
+        activity_repair_attempts += 1
+        missing_this_attempt = set(missing_days)
+        repair_out, act_resp = generate_structured_json(
+            system_prompt,
+            (
+                f"{research_prompt}\n\nAdd real, research-supported recommendations ONLY for uncovered "
+                f"day_number(s) {missing_days}. Return at least one distinct attraction or activity for each "
+                "listed day, using places supported by the research block. Do not invent venues, repeat an "
+                "existing activity, or use placeholders. Preserve existing recommendations shown here:\n"
+                f"{act_out.model_dump_json()}"
+            ),
+            ActivityOut,
+            only_provider=state.get("only_provider"),
+            agent_name="Activity Agent day-coverage repair",
+            max_tokens=6000,
+        )
+        existing_activities = list(act_out.activities)
+        seen_activities = {activity.title.strip().casefold() for activity in existing_activities}
+        for activity in repair_out.activities:
+            activity_key = activity.title.strip().casefold()
+            if activity.day_number in missing_this_attempt and activity_key not in seen_activities:
+                existing_activities.append(activity)
+                seen_activities.add(activity_key)
+        existing_themes = {theme.day_number: theme for theme in act_out.day_themes}
+        for theme in repair_out.day_themes:
+            if theme.day_number in missing_this_attempt:
+                existing_themes.setdefault(theme.day_number, theme)
+        act_out = ActivityOut(
+            summary=act_out.summary,
+            day_themes=list(existing_themes.values()),
+            activities=existing_activities,
+        )
+        missing_days = _missing_day_numbers(
+            [activity.day_number for activity in act_out.activities], ctx.duration_days
+        )
+    if missing_days:
+        raise ValueError(
+            f"Activity Agent omitted itinerary day(s) {missing_days} after "
+            f"{activity_repair_attempts} correction attempt(s)."
+        )
     return {
         "act_out": act_out,
         "events": [
@@ -702,7 +857,14 @@ def _node_activity(state: TripState) -> dict[str, Any]:
                     act_resp.provider,
                     act_resp.model,
                     act_resp.fallback_events,
-                    {"summary": act_out.summary, "activities_count": len(act_out.activities)},
+                    {
+                        "summary": act_out.summary,
+                        "activities_count": len(act_out.activities),
+                        "scheduled_days": sorted(
+                            {activity.day_number for activity in act_out.activities}
+                        ),
+                        "coverage_repair_attempts": activity_repair_attempts,
+                    },
                 ),
             )
         ],
@@ -779,7 +941,13 @@ def _node_itinerary_optimizer(state: TripState) -> dict[str, Any]:
     budget = state["budget"]
     iterations = state.get("optimization_iterations", 0) + 1
     info = analyze_budget_shortfall(budget)
-    unlocked_items = [i for i in items if not i.is_locked and i.unit_cost > 0]
+    unlocked_items = [
+        i
+        for i in items
+        if not i.is_locked
+        and i.unit_cost > 0
+        and (i.category != "transport" or i.is_selected)
+    ]
 
     if not unlocked_items:
         return {"optimization_iterations": iterations, "optimizer_stop": True}
@@ -845,14 +1013,17 @@ def _node_itinerary_optimizer(state: TripState) -> dict[str, Any]:
 
     # LLM Optimizer for real option replacements targeting largest unlocked category
     target_summary = "\n".join(
-        f"- [{i.category}] {i.title} | unit={i.unit_cost} qty={i.quantity} total={i.total_cost} locked={i.is_locked}"
+        f"- [{i.category}] {i.title} | unit={i.unit_cost} qty={i.quantity} total={i.total_cost} "
+        f"selected={i.is_selected} locked={i.is_locked}"
         for i in items
     )
     opt_out, opt_resp = generate_structured_json(
         (
             f"You are the Itinerary Optimizer Agent (iteration {iterations}/{MAX_OPTIMIZATION_ITERATIONS}). "
             f"The total trip exceeds HARD cap {ctx.currency} {ctx.total_budget} by {ctx.currency} {abs(budget.variance)}. "
-            "Replace the MOST EXPENSIVE UNLOCKED item(s) with REAL cheaper alternatives (hostel/dorm, bus/train, street food, free landmark). "
+            "Replace the MOST EXPENSIVE UNLOCKED selected item(s) with REAL cheaper alternatives "
+            "(hostel/dorm, bus/train, street food, free landmark). Never change or count an "
+            "unselected transportation alternative as a trip expense. "
             "NEVER touch locked=True items. Always provide a real new_title and honest new_description."
         ),
         (
@@ -1083,6 +1254,8 @@ def generate_real_llm_plan(
         items=items,
         valid_research_urls=research.valid_urls,
     )
+    if validation.issues:
+        raise ValueError("Generated itinerary failed validation: " + "; ".join(validation.issues))
 
     warnings: list[str] = [
         f"Generated via real multi-agent LLM inference on LangGraph StateGraph ({', '.join(providers_used)}). "

@@ -29,6 +29,7 @@ LIVE_CLAIM_PHRASES = (
     "verified live price",
     "instant confirmation",
 )
+PROHIBITED_ACTIVITY_TERMS = ("bonfire", "open fire", "beach fire")
 
 
 @dataclass
@@ -94,6 +95,10 @@ def validate_itinerary(
         if url and url not in allowed_urls:
             issues.append(f"Unverified/fabricated source URL removed on '{item.title}'.")
         desc_low = f"{item.title} {item.description or ''}".lower()
+        if item.category == "activity" and any(
+            term in desc_low for term in PROHIBITED_ACTIVITY_TERMS
+        ):
+            issues.append(f"Prohibited open-fire activity detected on '{item.title}'.")
         for phrase in LIVE_CLAIM_PHRASES:
             if phrase in desc_low:
                 issues.append(f"Prohibited live-availability claim '{phrase}' in '{item.title}'.")

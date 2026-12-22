@@ -98,6 +98,11 @@ class PlannedItem:
     latitude: float | None = None
     longitude: float | None = None
     downgrade_option: dict[str, Any] | None = None
+    allocation_scope: str = "daily"
+    is_selected: bool = True
+    check_in_date: date | None = None
+    check_out_date: date | None = None
+    stay_nights: int | None = None
 
     @property
     def total_cost(self) -> Decimal:
@@ -355,6 +360,10 @@ def generate_deterministic_demo_plan(
                     provenance="estimated",
                     latitude=base_lat,
                     longitude=base_lng,
+                    allocation_scope="trip",
+                    check_in_date=start_date,
+                    check_out_date=start_date + timedelta(days=nights),
+                    stay_nights=nights,
                     downgrade_option={
                         "mid_range": {
                             "title": f"Mid-Range Courtyard Stay — {destination_name}",

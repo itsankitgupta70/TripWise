@@ -34,8 +34,44 @@ PROVIDER_ENDPOINTS: dict[str, str] = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta/models",
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
     "nvidia_nim": "https://integrate.api.nvidia.com/v1/chat/completions",
+    "cloudflare": "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions",
+    "sambanova": "https://api.sambanova.ai/v1/chat/completions",
+    "cohere": "https://api.cohere.com/compatibility/v1/chat/completions",
+    "bytez": "https://api.bytez.com/models/v2/openai/v1/chat/completions",
     "huggingface": "https://router.huggingface.co/v1/chat/completions",
 }
+
+
+def _resolve_provider_endpoint(
+    provider_name: str, cfg: Settings, api_key: str | None = None
+) -> str | None:
+    """Resolve dynamic provider endpoints (Cloudflare account ID / SambaNova / Cohere / Bytez)."""
+    name = provider_name.strip().lower()
+    if name == "cloudflare":
+        acct = (
+            cfg.get_cloudflare_account_for_token(api_key)
+            if api_key
+            else (cfg.cloudflare_account_id or "").strip()
+        )
+        if not acct:
+            return None
+        return PROVIDER_ENDPOINTS["cloudflare"].format(account_id=acct)
+    if name == "sambanova":
+        if not cfg.sambanova_enabled:
+            return None
+        base = (cfg.sambanova_base_url or "https://api.sambanova.ai/v1").strip().rstrip("/")
+        return f"{base}/chat/completions"
+    if name == "cohere":
+        if not cfg.cohere_enabled:
+            return None
+        base = (cfg.cohere_base_url or "https://api.cohere.com/compatibility/v1").strip().rstrip("/")
+        return f"{base}/chat/completions"
+    if name == "bytez":
+        if not cfg.bytez_enabled:
+            return None
+        base = (cfg.bytez_base_url or "https://api.bytez.com/models/v2/openai/v1").strip().rstrip("/")
+        return f"{base}/chat/completions"
+    return PROVIDER_ENDPOINTS.get(name)
 
 DEFAULT_TIMEOUT_SECONDS = 18.0
 TEST_TIMEOUT_SECONDS = 18.0
@@ -146,6 +182,10 @@ def get_provider_model(provider: str, settings: Settings | None = None) -> str:
         "gemini": cfg.gemini_model,
         "openrouter": cfg.openrouter_model,
         "nvidia_nim": cfg.nvidia_nim_model,
+        "cloudflare": cfg.cloudflare_model,
+        "sambanova": cfg.sambanova_model,
+        "cohere": cfg.cohere_model,
+        "bytez": cfg.bytez_model,
         "huggingface": cfg.hf_model,
     }
     base_model = (model_map.get(name, "") or "").strip()
@@ -460,6 +500,10 @@ def call_llm_with_fallback(
     for p_idx, provider_name in enumerate(order):
         if provider_name not in PROVIDER_ENDPOINTS:
             continue
+        endpoint = _resolve_provider_endpoint(provider_name, cfg)
+        if endpoint is None:
+            logger.info("LLM provider skipped | provider=%s reason=missing_endpoint_or_disabled", provider_name)
+            continue
         configured_entries = cfg.get_provider_key_entries(provider_name)
         pool = registry.get_pool(provider_name, configured_entries=configured_entries)
         if not pool.is_enabled():
@@ -487,11 +531,12 @@ def call_llm_with_fallback(
 
             tried_indices.add(entry.index)
             key_attempt_num += 1
+            key_endpoint = _resolve_provider_endpoint(provider_name, cfg, api_key=secret) or endpoint
             pc = ProviderConfig(
                 name=provider_name,
                 api_key=secret,
                 model=model_name,
-                endpoint=PROVIDER_ENDPOINTS[provider_name],
+                endpoint=key_endpoint,
             )
             t0 = time.perf_counter()
             try:
@@ -737,13 +782,26 @@ def test_provider_connection(
 
     key_results: list[dict[str, Any]] = []
     first_ok: dict[str, Any] | None = None
+    endpoint = _resolve_provider_endpoint(name, cfg)
+    if endpoint is None:
+        return {
+            "provider": name,
+            "configured": False,
+            "success": False,
+            "model": model_name or None,
+            "latency_ms": None,
+            "key_label": None,
+            "error": "Missing CLOUDFLARE_ACCOUNT_ID or provider disabled in backend/.env.",
+            "keys": [],
+        }
     for idx, short_label, masked_id, source in entries:
         secret = pool.peek_secret(idx)
+        key_endpoint = _resolve_provider_endpoint(name, cfg, api_key=secret) or endpoint
         pc = ProviderConfig(
             name=name,
             api_key=secret,
             model=model_name,
-            endpoint=PROVIDER_ENDPOINTS[name],
+            endpoint=key_endpoint,
         )
         t0 = time.perf_counter()
         try:
@@ -782,6 +840,10 @@ def test_provider_connection(
             if _is_auth_error(name, status_code, reason):
                 pool.mark_invalid(idx, reason=reason)
                 st_label = "Invalid credentials"
+            elif status_code == 410 or "http 410" in lower:
+                st_label = "Model deprecated"
+            elif status_code == 402 or "http 402" in lower:
+                st_label = "Billing required"
             elif status_code == 429 or "http 429" in lower or "rate limit" in lower:
                 pool.mark_rate_limited(idx, retry_after_seconds=retry_after, reason=reason)
                 st_label = "Rate limited"

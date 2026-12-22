@@ -28,10 +28,14 @@ def test_settings_approved_defaults() -> None:
     assert s.embedding_model == "nomic-embed-text"
     assert s.embedding_dim == 768
     assert s.provider_priority_list == [
+        "cloudflare",
         "groq",
         "gemini",
         "openrouter",
         "nvidia_nim",
+        "cohere",
+        "sambanova",
+        "bytez",
         "huggingface",
     ]
 
@@ -56,10 +60,14 @@ def test_health_endpoint(client: TestClient) -> None:
     assert body["embedding_model"] == "nomic-embed-text"
     assert body["embedding_dim"] == 768
     assert body["llm_provider_order"] == [
+        "cloudflare",
         "groq",
         "gemini",
         "openrouter",
         "nvidia_nim",
+        "cohere",
+        "sambanova",
+        "bytez",
         "huggingface",
     ]
     # Ensure no secrets leak
