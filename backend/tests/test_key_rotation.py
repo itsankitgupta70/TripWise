@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import concurrent.futures
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.core.deps import get_current_user
 from app.main import create_app
 from app.services import llm_service
 from app.services.key_manager import KeyManager, get_key_registry, mask_api_key
@@ -211,6 +213,7 @@ def test_9_no_raw_api_key_in_logs_or_api_responses() -> None:
     reg.reset_provider("groq", [secret])
 
     app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
     client = TestClient(app)
 
     r_status = client.get("/api/v1/providers/status")

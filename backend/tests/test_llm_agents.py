@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,6 +27,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
 from app.core.config import Settings
+from app.core.deps import get_current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
@@ -309,6 +311,7 @@ def test_plan_endpoint_returns_502_when_all_providers_fail(monkeypatch: pytest.M
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
+    assert client.post("/api/v1/guest/session").status_code == 201
 
     r_create = client.post(
         "/api/v1/trips",
@@ -338,6 +341,7 @@ def test_plan_endpoint_returns_502_when_all_providers_fail(monkeypatch: pytest.M
 
 def test_providers_status_never_exposes_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
     client = TestClient(app)
     res = client.get("/api/v1/providers/status")
     assert res.status_code == 200

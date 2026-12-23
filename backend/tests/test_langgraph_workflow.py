@@ -423,6 +423,7 @@ def test_eight_day_plan_repairs_sparse_agents_and_persists_each_day(
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
+    assert client.post("/api/v1/guest/session").status_code == 201
     start_date = date(2027, 2, 14)
 
     created = client.post(

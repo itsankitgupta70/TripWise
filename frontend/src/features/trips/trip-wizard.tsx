@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/features/auth/auth-context";
 import { DisplayHeading, Eyebrow } from "@/components/ui/typography";
 import { getUserErrorMessage } from "@/lib/errors";
 import { landingDestinations } from "@/lib/landing-data";
@@ -97,9 +98,18 @@ type FieldErrors = Partial<
 
 export function TripWizard() {
   const router = useRouter();
+  const pathname = usePathname();
   const params = useSearchParams();
+  const { isAuthenticated, isGuest, loading: authLoading } = useAuth();
+  const query = params.toString();
+  const requestedPath = `${pathname}${query ? `?${query}` : ""}`;
   const preselectSlug = params.get("destination");
   const matchedPre = quickChoices.find((c) => c.slug === preselectSlug);
+
+  useEffect(() => {
+    if (authLoading || isAuthenticated || isGuest) return;
+    router.replace(`/login?next=${encodeURIComponent(requestedPath)}`);
+  }, [authLoading, isAuthenticated, isGuest, requestedPath, router]);
 
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -135,6 +145,15 @@ export function TripWizard() {
 
   const numericBudget = Number.parseFloat(totalBudget) || 0;
   const perPerson = travelerCount > 0 ? numericBudget / travelerCount : 0;
+
+  if (authLoading || (!isAuthenticated && !isGuest)) {
+    return (
+      <div role="status" className="flex min-h-48 items-center justify-center">
+        <Loader2 className="h-5 w-5 animate-spin text-forest" />
+        <span className="sr-only">Checking your session</span>
+      </div>
+    );
+  }
 
   const clearError = (key: keyof FieldErrors) => {
     setFieldErrors((prev) => {

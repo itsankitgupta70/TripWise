@@ -7,14 +7,19 @@ State is in-memory for a single FastAPI worker instance.
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.core.deps import require_admin
 from app.services.key_manager import get_key_registry
 from app.services.llm_service import get_provider_model, test_provider_connection
 
-router = APIRouter(prefix="/providers", tags=["providers"])
+router = APIRouter(
+    prefix="/providers",
+    tags=["providers"],
+    dependencies=[Depends(require_admin)],
+)
 
 ProviderName = Literal[
     "groq",

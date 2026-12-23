@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Menu, Plus, X } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { LogOut, Menu, Plus, UserCheck, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { BrandLogo } from "@/components/layout/logo";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { editorialEasing } from "@/constants/site";
+import { useAuth } from "@/features/auth/auth-context";
 import { cn } from "@/lib/utils";
 
 const links = [
@@ -19,7 +21,17 @@ const links = [
 
 export function WorkspaceNavbar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, isAuthenticated, isGuest, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const visibleLinks = links.filter(
+    (item) => item.href !== "/settings" || (isAuthenticated && user?.role === "admin")
+  );
+
+  const handleLogout = async () => {
+    await logout();
+    router.push("/login");
+  };
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-warm-gray-200 bg-ivory/95 backdrop-blur-md">
@@ -27,7 +39,7 @@ export function WorkspaceNavbar() {
         <BrandLogo variant="B" />
 
         <nav aria-label="Workspace navigation" className="hidden items-center gap-7 md:flex">
-          {links.map((item) => {
+          {visibleLinks.map((item) => {
             const active =
               item.href === "/"
                 ? pathname === "/"
@@ -50,6 +62,29 @@ export function WorkspaceNavbar() {
         </nav>
 
         <div className="hidden items-center gap-2.5 md:flex">
+          {isAuthenticated && user ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-forest-soft px-3 py-1 font-sans text-[12px] font-medium text-forest">
+                <UserCheck className="h-3.5 w-3.5" />
+                {user.email}
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => void handleLogout()}>
+                <LogOut className="h-3.5 w-3.5" />
+                Logout
+              </Button>
+            </>
+          ) : isGuest ? (
+            <>
+              <Badge variant="terracotta">Guest Mode</Badge>
+              <Button size="sm" variant="outline" asChild>
+                <Link href="/register">Create Account</Link>
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/login">Sign In</Link>
+            </Button>
+          )}
           <Button size="sm" asChild>
             <Link href="/trips/new">
               <Plus className="h-4 w-4" />
@@ -79,7 +114,7 @@ export function WorkspaceNavbar() {
             className="overflow-hidden border-t border-warm-gray-200 bg-ivory-elevated md:hidden"
           >
             <div className="flex flex-col gap-1 px-6 py-4">
-              {links.map((item) => (
+              {visibleLinks.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}

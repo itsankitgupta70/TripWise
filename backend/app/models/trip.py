@@ -54,7 +54,11 @@ class Destination(Base, UUIDPrimaryKeyMixin):
 
 
 class Trip(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """MVP models ONE primary destination per trip (extensible via future trip_destinations)."""
+    """MVP models ONE primary destination per trip (extensible via future trip_destinations).
+
+    Supports both registered user ownership and guest session ownership.
+    Every trip must have exactly one owner - either a user or a guest session.
+    """
 
     __tablename__ = "trips"
     __table_args__ = (
@@ -69,11 +73,21 @@ class Trip(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             "pace IN ('relaxed', 'balanced', 'packed')",
             name="ck_trips_pace",
         ),
+        # Ownership constraint: must have exactly one owner (user OR guest_session)
+        CheckConstraint(
+            "(user_id IS NOT NULL AND guest_session_id IS NULL) OR "
+            "(user_id IS NULL AND guest_session_id IS NOT NULL)",
+            name="ck_trips_exclusive_owner",
+        ),
         Index("ix_trips_user_status_updated", "user_id", "status", "updated_at"),
+        Index("ix_trips_guest_session_id", "guest_session_id"),
     )
 
-    user_id: Mapped[UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    guest_session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("guest_sessions.id", ondelete="CASCADE"), nullable=True
     )
     destination_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("destinations.id", ondelete="SET NULL"), nullable=True
@@ -93,7 +107,10 @@ class Trip(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     interests: Mapped[list[str]] = mapped_column(JSONBType, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="draft", nullable=False)
 
-    user: Mapped["User"] = relationship(back_populates="trips")  # type: ignore[name-defined]  # noqa: F821
+    user: Mapped["User | None"] = relationship(back_populates="trips")  # type: ignore[name-defined]  # noqa: F821
+    guest_session: Mapped["GuestSession | None"] = relationship(  # type: ignore[name-defined]  # noqa: F821
+        back_populates="trips"
+    )
     destination: Mapped[Destination | None] = relationship(back_populates="trips")
     travelers: Mapped[list["Traveler"]] = relationship(
         back_populates="trip", cascade="all, delete-orphan"

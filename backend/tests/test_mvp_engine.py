@@ -73,6 +73,7 @@ def test_mvp_trip_end_to_end_flow_isolated_db() -> None:
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
+    assert client.post("/api/v1/guest/session").status_code == 201
 
     # 1. Create trip
     r_create = client.post(

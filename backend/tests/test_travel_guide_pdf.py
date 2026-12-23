@@ -44,6 +44,7 @@ def pdf_client():
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as client:
+        assert client.post("/api/v1/guest/session").status_code == 201
         yield client, test_session
     app.dependency_overrides.clear()
     engine.dispose()

@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 import app.models  # noqa: F401
-from app.core.config import Settings
+from app.core.config import DEFAULT_JWT_SECRET_KEY, Settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
@@ -50,6 +50,31 @@ def test_settings_normalizes_currency() -> None:
     assert s.default_currency == "INR"
 
 
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_settings_rejects_default_jwt_secret_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY"):
+        Settings(
+            _env_file=None,
+            app_env=app_env,
+            jwt_secret_key=DEFAULT_JWT_SECRET_KEY,
+        )
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_settings_rejects_short_jwt_secret_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY"):
+        Settings(_env_file=None, app_env=app_env, jwt_secret_key="short-secret")
+
+
+def test_settings_accepts_configured_jwt_secret_in_production() -> None:
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        jwt_secret_key="a" * 64,
+    )
+    assert settings.app_env == "production"
+
+
 def test_health_endpoint(client: TestClient) -> None:
     res = client.get("/api/v1/health")
     assert res.status_code == 200
@@ -59,17 +84,9 @@ def test_health_endpoint(client: TestClient) -> None:
     assert body["default_contingency_percent"] == 5
     assert body["embedding_model"] == "nomic-embed-text"
     assert body["embedding_dim"] == 768
-    assert body["llm_provider_order"] == [
-        "cloudflare",
-        "groq",
-        "gemini",
-        "openrouter",
-        "nvidia_nim",
-        "cohere",
-        "sambanova",
-        "bytez",
-        "huggingface",
-    ]
+    from app.core.config import get_settings
+
+    assert body["llm_provider_order"] == get_settings().provider_priority_list
     # Ensure no secrets leak
     assert "api_key" not in str(body).lower()
     assert "password" not in str(body).lower()

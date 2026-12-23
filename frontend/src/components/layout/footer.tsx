@@ -34,7 +34,7 @@ export function Footer() {
               </Link>
             </li>
             <li>
-              <Link href="/plan" className="transition-colors hover:text-ivory">
+              <Link href="/trips/new" className="transition-colors hover:text-ivory">
                 Plan a Trip
               </Link>
             </li>

@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
+from app.core.deps import CurrentOwner, verify_trip_ownership
 from app.db.base import utcnow
 from app.db.session import get_db
 from app.models.operations import (
@@ -278,11 +279,24 @@ def list_destinations(db: Session = Depends(get_db)) -> list[DestinationOut]:
 
 
 @router.get("/trips", response_model=list[TripSummaryOut])
-def list_trips(db: Session = Depends(get_db)) -> list[TripSummaryOut]:
-    user = _get_or_create_demo_user(db)
-    trips = db.execute(
-        select(Trip).where(Trip.user_id == user.id).order_by(Trip.updated_at.desc())
-    ).scalars().all()
+def list_trips(
+    owner: CurrentOwner,
+    db: Session = Depends(get_db),
+) -> list[TripSummaryOut]:
+    if owner.user is not None:
+        stmt = (
+            select(Trip)
+            .where(Trip.user_id == owner.user.id)
+            .order_by(Trip.updated_at.desc())
+        )
+    else:
+        assert owner.guest_session is not None
+        stmt = (
+            select(Trip)
+            .where(Trip.guest_session_id == owner.guest_session.id)
+            .order_by(Trip.updated_at.desc())
+        )
+    trips = db.execute(stmt).scalars().all()
     results: list[TripSummaryOut] = []
     for trip in trips:
         latest_b = _latest_budget(db, trip.id)
@@ -311,13 +325,17 @@ def list_trips(db: Session = Depends(get_db)) -> list[TripSummaryOut]:
 
 
 @router.post("/trips", response_model=TripDetailOut, status_code=status.HTTP_201_CREATED)
-def create_trip(payload: CreateTripRequest, db: Session = Depends(get_db)) -> TripDetailOut:
-    user = _get_or_create_demo_user(db)
+def create_trip(
+    payload: CreateTripRequest,
+    owner: CurrentOwner,
+    db: Session = Depends(get_db),
+) -> TripDetailOut:
     num_days = (payload.end_date - payload.start_date).days + 1
     title = (payload.title or f"{payload.destination_name} · {num_days}-Day Journey").strip()
 
     trip = Trip(
-        user_id=user.id,
+        user_id=owner.user.id if owner.user is not None else None,
+        guest_session_id=owner.guest_session.id if owner.guest_session is not None else None,
         title=title,
         origin_city=payload.origin_city.strip(),
         destination_name=payload.destination_name.strip(),
@@ -338,18 +356,22 @@ def create_trip(payload: CreateTripRequest, db: Session = Depends(get_db)) -> Tr
 
 
 @router.get("/trips/{trip_id}", response_model=TripDetailOut)
-def get_trip(trip_id: UUID, db: Session = Depends(get_db)) -> TripDetailOut:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+def get_trip(
+    trip_id: UUID,
+    owner: CurrentOwner,
+    db: Session = Depends(get_db),
+) -> TripDetailOut:
+    trip = verify_trip_ownership(trip_id, owner, db)
     return _serialize_trip_detail(db, trip)
 
 
 @router.delete("/trips/{trip_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_trip(trip_id: UUID, db: Session = Depends(get_db)) -> Response:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+def delete_trip(
+    trip_id: UUID,
+    owner: CurrentOwner,
+    db: Session = Depends(get_db),
+) -> Response:
+    trip = verify_trip_ownership(trip_id, owner, db)
     db.delete(trip)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -358,6 +380,7 @@ def delete_trip(trip_id: UUID, db: Session = Depends(get_db)) -> Response:
 @router.post("/trips/{trip_id}/plan", response_model=TripDetailOut)
 def plan_trip(
     trip_id: UUID,
+    owner: CurrentOwner,
     mode: str = "llm",
     provider: str | None = None,
     db: Session = Depends(get_db),
@@ -367,9 +390,7 @@ def plan_trip(
     Never silently falls back to demo content when LLM providers fail.
     Pass `?mode=demo` explicitly if deterministic demo planning is desired.
     """
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+    trip = verify_trip_ownership(trip_id, owner, db)
 
     settings = get_settings()
     is_demo = mode.strip().lower() == "demo"
@@ -591,10 +612,12 @@ def plan_trip(
 
 
 @router.get("/trips/{trip_id}/budget", response_model=BudgetBreakdownResponse)
-def get_trip_budget(trip_id: UUID, db: Session = Depends(get_db)) -> BudgetBreakdownResponse:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+def get_trip_budget(
+    trip_id: UUID,
+    owner: CurrentOwner,
+    db: Session = Depends(get_db),
+) -> BudgetBreakdownResponse:
+    trip = verify_trip_ownership(trip_id, owner, db)
 
     latest = _latest_budget(db, trip.id)
     if latest is None:
@@ -675,10 +698,12 @@ def get_trip_budget(trip_id: UUID, db: Session = Depends(get_db)) -> BudgetBreak
         }
     },
 )
-def export_trip_pdf(trip_id: UUID, db: Annotated[Session, Depends(get_db)]) -> Response:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+def export_trip_pdf(
+    trip_id: UUID,
+    owner: CurrentOwner,
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    trip = verify_trip_ownership(trip_id, owner, db)
 
     days = db.execute(
         select(ItineraryDay)
@@ -724,11 +749,10 @@ def export_trip_pdf(trip_id: UUID, db: Annotated[Session, Depends(get_db)]) -> R
 def recalculate_budget(
     trip_id: UUID,
     payload: RecalculateBudgetRequest,
+    owner: CurrentOwner,
     db: Session = Depends(get_db),
 ) -> BudgetEstimateOut:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+    trip = verify_trip_ownership(trip_id, owner, db)
     est = _recalculate_and_persist_budget(
         db,
         trip,
@@ -743,11 +767,10 @@ def update_itinerary_item(
     trip_id: UUID,
     item_id: UUID,
     payload: UpdateItemRequest,
+    owner: CurrentOwner,
     db: Session = Depends(get_db),
 ) -> TripDetailOut:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
+    trip = verify_trip_ownership(trip_id, owner, db)
     item = db.execute(
         select(ItineraryItem)
         .join(ItineraryDay, ItineraryItem.day_id == ItineraryDay.id)
@@ -806,12 +829,15 @@ def update_itinerary_item(
 def delete_itinerary_item(
     trip_id: UUID,
     item_id: UUID,
+    owner: CurrentOwner,
     db: Session = Depends(get_db),
 ) -> TripDetailOut:
-    trip = db.get(Trip, trip_id)
-    if trip is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found.")
-    item = db.get(ItineraryItem, item_id)
+    trip = verify_trip_ownership(trip_id, owner, db)
+    item = db.execute(
+        select(ItineraryItem)
+        .join(ItineraryDay, ItineraryItem.day_id == ItineraryDay.id)
+        .where(ItineraryItem.id == item_id, ItineraryDay.trip_id == trip.id)
+    ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Itinerary item not found.")
 

@@ -5,8 +5,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_JWT_SECRET_KEY = "change-me-in-production-use-secure-random-key"
 
 
 class Settings(BaseSettings):
@@ -37,6 +39,27 @@ class Settings(BaseSettings):
     # Locked project defaults (Phase 01.2)
     default_currency: str = Field(default="INR", min_length=3, max_length=3)
     default_contingency_percent: int = Field(default=5, ge=0, le=25)
+
+    # Authentication & Security
+    jwt_secret_key: str = Field(
+        default=DEFAULT_JWT_SECRET_KEY,
+        description=(
+            "JWT signing secret; staging and production require a non-default value "
+            "of at least 32 bytes."
+        ),
+    )
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
+    refresh_token_expire_days: int = Field(default=30, ge=1, le=90)
+    guest_session_expire_days: int = Field(default=7, ge=1, le=30)
+    csrf_token_expire_hours: int = Field(default=24, ge=1, le=168)
+    password_min_length: int = Field(default=8, ge=8, le=128)
+    password_require_uppercase: bool = True
+    password_require_lowercase: bool = True
+    password_require_digit: bool = True
+    password_require_special: bool = False
+    login_rate_limit_per_minute: int = Field(default=10, ge=1, le=100)
+    registration_rate_limit_per_hour: int = Field(default=5, ge=1, le=50)
 
     # LLM provider chain (single-key OR multi-key comma list OR numbered _1, _2, ...)
     llm_provider_order: str = "cloudflare,groq,gemini,openrouter,nvidia_nim,cohere,sambanova,bytez,huggingface"
@@ -103,6 +126,17 @@ class Settings(BaseSettings):
             )
         return value
 
+    @model_validator(mode="after")
+    def validate_jwt_secret_key(self) -> "Settings":
+        if self.app_env in {"staging", "production"}:
+            secret = self.jwt_secret_key.strip()
+            if secret == DEFAULT_JWT_SECRET_KEY or len(secret.encode("utf-8")) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be a non-default secret of at least 32 bytes "
+                    "in staging and production."
+                )
+        return self
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
@@ -110,6 +144,14 @@ class Settings(BaseSettings):
     @property
     def provider_priority_list(self) -> list[str]:
         return [p.strip().lower() for p in self.llm_provider_order.split(",") if p.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.is_production
 
     def get_provider_key_entries(self, provider: str) -> list[tuple[str, str]]:
         """Collect `(key, source)` pairs for a provider (deduplicated, deterministic order).

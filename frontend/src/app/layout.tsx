@@ -11,6 +11,7 @@ import "@fontsource/inter/600.css";
 import { MotionConfig } from "motion/react";
 import { Toaster } from "sonner";
 import { appConfig } from "@/constants/site";
+import { AuthProvider } from "@/features/auth/auth-context";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,7 +31,7 @@ export default function RootLayout({
     <html lang="en">
       <body className="min-h-screen bg-ivory font-sans text-charcoal antialiased">
         <MotionConfig reducedMotion="user">
-          {children}
+          <AuthProvider>{children}</AuthProvider>
           <Toaster
             position="bottom-right"
             toastOptions={{

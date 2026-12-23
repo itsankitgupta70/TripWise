@@ -5,10 +5,13 @@ and Hugging Face as the 5th LLM provider in the central fallback chain.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.core.deps import get_current_user
 from app.main import create_app
 from app.services import llm_service
 from app.services.key_manager import get_key_registry
@@ -222,6 +225,7 @@ def test_individual_key_testing_reports_every_key(monkeypatch: pytest.MonkeyPatc
 
 def test_provider_toggle_and_status_include_huggingface() -> None:
     app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
     client = TestClient(app)
     r_status = client.get("/api/v1/providers/status")
     assert r_status.status_code == 200

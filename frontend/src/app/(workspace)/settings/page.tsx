@@ -1,14 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Plus, RefreshCw, Trash2, Zap } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  KeyRound,
+  Plus,
+  RefreshCw,
+  ShieldMinus,
+  ShieldPlus,
+  Trash2,
+  Zap,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DisplayHeading, Eyebrow } from "@/components/ui/typography";
+import { useAuth } from "@/features/auth/auth-context";
 import { getUserErrorMessage } from "@/lib/errors";
 import { apiRequest } from "@/services/api-client";
 
@@ -86,6 +98,9 @@ const statusVariant = (status: MaskedKeyInfo["status"]) => {
 };
 
 export default function SettingsPage() {
+  const router = useRouter();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const isAdmin = isAuthenticated && user?.role === "admin";
   const [data, setData] = useState<ProvidersStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +108,8 @@ export default function SettingsPage() {
   const [testResults, setTestResults] = useState<Record<string, KeyTestResult[]>>({});
   const [newKeyInput, setNewKeyInput] = useState<Record<string, string>>({});
   const [addingProvider, setAddingProvider] = useState<string | null>(null);
+  const [promotionEmail, setPromotionEmail] = useState("");
+  const [changingUserRole, setChangingUserRole] = useState<"promote" | "demote" | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -106,6 +123,12 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAdmin) {
+      router.replace("/dashboard");
+      return;
+    }
+
     let active = true;
     const init = async () => {
       try {
@@ -121,7 +144,37 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, isAdmin, router]);
+
+  const handleUserRoleChange = async (action: "promote" | "demote") => {
+    if (
+      action === "demote" &&
+      !window.confirm(
+        "Remove administrator access from this account? The last active administrator cannot be demoted."
+      )
+    ) {
+      return;
+    }
+
+    setChangingUserRole(action);
+    try {
+      const { csrf_token } = await apiRequest<{ csrf_token: string }>("/auth/csrf");
+      const result = await apiRequest<{ email: string; role: string; message: string }>(
+        `/admin/users/${action}`,
+        {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrf_token },
+          body: { email: promotionEmail.trim() },
+        }
+      );
+      setPromotionEmail("");
+      toast.success(result.message);
+    } catch (err) {
+      toast.error(getUserErrorMessage(err));
+    } finally {
+      setChangingUserRole(null);
+    }
+  };
 
   const handleTest = async (provider: string) => {
     setTesting(provider);
@@ -198,7 +251,7 @@ export default function SettingsPage() {
     }
   };
 
-  if (loading) {
+  if (authLoading || !isAdmin || loading) {
     return (
       <div className="flex flex-col gap-5">
         <Skeleton className="h-14 w-1/2" />
@@ -231,6 +284,64 @@ export default function SettingsPage() {
           Refresh Status
         </Button>
       </div>
+
+      <Card className="flex flex-col gap-4 p-6">
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 rounded-full bg-forest-soft p-2 text-forest">
+            <ShieldPlus className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="font-heading text-[17px] font-semibold text-charcoal">
+              User Administration
+            </h2>
+            <p className="mt-1 font-sans text-[13px] text-warm-gray-700">
+              Promote an active account or remove administrator access. The last active
+              administrator cannot be demoted.
+            </p>
+          </div>
+        </div>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleUserRoleChange("promote");
+          }}
+          className="flex flex-col items-end gap-3 sm:flex-row"
+        >
+          <FormField id="admin-user-email" label="Account email" className="w-full">
+            <Input
+              id="admin-user-email"
+              type="email"
+              autoComplete="off"
+              required
+              value={promotionEmail}
+              onChange={(event) => setPromotionEmail(event.target.value)}
+              placeholder="user@example.com"
+            />
+          </FormField>
+          <Button
+            type="submit"
+            disabled={changingUserRole !== null}
+            className="w-full sm:w-auto"
+          >
+            <ShieldPlus className="h-4 w-4" />
+            {changingUserRole === "promote" ? "Promoting..." : "Promote to admin"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={changingUserRole !== null}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) {
+                void handleUserRoleChange("demote");
+              }
+            }}
+            className="w-full sm:w-auto"
+          >
+            <ShieldMinus className="h-4 w-4" />
+            {changingUserRole === "demote" ? "Demoting..." : "Demote to user"}
+          </Button>
+        </form>
+      </Card>
 
       {/* Provider Cards */}
       <div className="grid gap-5 lg:grid-cols-2">

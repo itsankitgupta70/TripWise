@@ -1,5 +1,6 @@
 """Export all ORM models so Alembic and SQLAlchemy metadata register every table."""
 
+from app.models.guest import GuestSession
 from app.models.operations import (
     AgentExecutionRecord,
     AgentRun,
@@ -15,6 +16,7 @@ __all__ = [
     "AgentRun",
     "BudgetEstimate",
     "Destination",
+    "GuestSession",
     "ItineraryDay",
     "ItineraryItem",
     "RefreshToken",

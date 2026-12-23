@@ -444,6 +444,7 @@ def test_reopen_trip_retrieves_saved_itinerary_and_research(monkeypatch: pytest.
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
+    assert client.post("/api/v1/guest/session").status_code == 201
 
     r_create = client.post(
         "/api/v1/trips",
